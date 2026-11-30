@@ -7,10 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-11-30
+
+### Changed
+
+- Released from its own repository, [emu198x/atari-st-shifter](https://github.com/emu198x/atari-st-shifter), with its history. No change to the code.
+
+## [0.1.0]
+
 ### Added
 
 - The ST Shifter: the 16-entry palette, the resolution register, and the
   bitplane shift registers turning the MMU's video words into 320×200×16,
   640×200×4 and 640×400×2 pixels, one CPU cycle at a time.
-- First release, at 0.1.0, under the `emu198x-atari-st-shifter` name. Until now the crate was
+- First release under the `emu198x-atari-st-shifter` name. Until now the crate was
   `atari-st-shifter`, versioned with the Emu198x suite and unpublished.
