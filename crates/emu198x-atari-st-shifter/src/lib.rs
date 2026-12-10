@@ -41,7 +41,7 @@
 //!
 //! *Atari ST Internals* (Abacus Software / Data Becker, third edition,
 //! seventh printing, December 1988) and *The Atari Compendium* (Scott D.
-//! Sanders, Software Development Systems, 1994); facts cross-checked
+//! Sanders, Software Development Systems, 1992); facts cross-checked
 //! against Hatari's `video.c` (GPL-2, not used as a code source).
 
 #![forbid(unsafe_code)]
