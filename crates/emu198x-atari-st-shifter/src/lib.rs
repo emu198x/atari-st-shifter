@@ -209,6 +209,62 @@ impl Shifter {
         Pixels { count, colours }
     }
 
+    /// Whether a group is still shifting out. Without one, every pixel is
+    /// [`Self::border_colour`].
+    #[must_use]
+    pub fn shifting(&self) -> bool {
+        self.remaining > 0
+    }
+
+    /// The colour between groups.
+    #[must_use]
+    pub fn border_colour(&self) -> u32 {
+        self.border(self.resolution())
+    }
+
+    /// Advance as many CPU cycles as fill `pixels`, exactly as that many calls
+    /// to [`Self::tick`] would, with display enable steady and no word loaded.
+    ///
+    /// # Panics
+    ///
+    /// If `pixels` is not a whole number of cycles long.
+    pub fn run(&mut self, display_enable: bool, pixels: &mut [u32]) {
+        let resolution = self.resolution();
+        assert!(
+            pixels.len().is_multiple_of(resolution.pixels_per_cycle()),
+            "a whole number of cycles"
+        );
+        let shown = pixels.len().min(usize::from(self.remaining));
+        let (group, border) = pixels.split_at_mut(shown);
+        match resolution {
+            Resolution::Low => self.shift_out::<4>(resolution, group),
+            Resolution::Medium => self.shift_out::<2>(resolution, group),
+            Resolution::High => self.shift_out::<1>(resolution, group),
+        }
+        border.fill(self.border(resolution));
+        if !display_enable && !pixels.is_empty() {
+            self.loaded = 0;
+        }
+    }
+
+    /// Fill `pixels`, no more than are left, from the first `PLANES` registers.
+    fn shift_out<const PLANES: usize>(&mut self, resolution: Resolution, pixels: &mut [u32]) {
+        for (at, pixel) in pixels.iter_mut().enumerate() {
+            let mut index = 0;
+            for plane in (0..PLANES).rev() {
+                index = index << 1 | usize::from(self.shift[plane] << at >> 15);
+            }
+            *pixel = match resolution {
+                Resolution::High => self.mono(index as u16),
+                _ => rgb(self.palette[index]),
+            };
+        }
+        for register in &mut self.shift[..PLANES] {
+            *register = register.checked_shl(pixels.len() as u32).unwrap_or(0);
+        }
+        self.remaining -= pixels.len() as u8;
+    }
+
     fn next_pixel(&mut self, resolution: Resolution) -> u32 {
         let planes = resolution.planes();
         let mut index = 0;
@@ -244,7 +300,8 @@ impl Shifter {
 /// An ST palette entry as `0x00RRGGBB`, each three-bit gun scaled to eight.
 #[must_use]
 pub fn rgb(entry: u16) -> u32 {
-    let scale = |gun: u16| u32::from(gun & 7) * 255 / 7;
+    const SCALE: [u8; 8] = [0, 36, 72, 109, 145, 182, 218, 255];
+    let scale = |gun: u16| u32::from(SCALE[usize::from(gun & 7)]);
     scale(entry >> 8) << 16 | scale(entry >> 4) << 8 | scale(entry)
 }
 
@@ -367,5 +424,53 @@ mod tests {
         back.load(0);
         back.load(0);
         assert_eq!(back.tick(true).as_slice(), &[0xFF_FFFF]);
+    }
+
+    /// A small repeatable source of test values.
+    struct Lottery(u32);
+
+    impl Lottery {
+        fn draw(&mut self, below: u32) -> u32 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 17;
+            self.0 ^= self.0 << 5;
+            self.0 % below
+        }
+    }
+
+    #[test]
+    fn many_cycles_in_one_step_match_single_cycles() {
+        let mut lottery = Lottery(0x0F1E_2D3C);
+        let mut one_by_one = Shifter::new();
+        let mut in_steps = Shifter::new();
+        let mut part_groups = 0;
+        for turn in 0..100_000 {
+            let act = lottery.draw(12);
+            let value = (lottery.draw(0x1_0000)) as u16;
+            let index = lottery.draw(16) as usize;
+            for shifter in [&mut one_by_one, &mut in_steps] {
+                match act {
+                    0..=7 => shifter.load(value),
+                    8..=9 => shifter.write_palette(index, value),
+                    10 => shifter.write_resolution(value as u8),
+                    _ => {}
+                }
+            }
+            let display_enable = lottery.draw(8) != 0;
+            let cycles = lottery.draw(24) as usize;
+            let expected: Vec<u32> = (0..cycles)
+                .flat_map(|_| one_by_one.tick(display_enable).as_slice().to_vec())
+                .collect();
+            let mut pixels = vec![0xDEAD_BEEF; expected.len()];
+            part_groups += u32::from(in_steps.shifting() && cycles > 0);
+            in_steps.run(display_enable, &mut pixels);
+            assert_eq!(pixels, expected, "turn {turn}");
+            assert_eq!(format!("{in_steps:?}"), format!("{one_by_one:?}"));
+            if !in_steps.shifting() {
+                assert_eq!(in_steps.border_colour(), in_steps.tick(false).colours[0]);
+                one_by_one.tick(false);
+            }
+        }
+        assert!(part_groups > 10_000, "{part_groups}");
     }
 }
